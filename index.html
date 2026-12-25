@@ -966,10 +966,55 @@ function enter(person){
 }
 const assetsBase='./winter/';
 const readAsset=async file=>{
- const response=await fetch(assetsBase+file,{referrerPolicy:'no-referrer',signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(90000):undefined});
- if(!response.ok)throw new Error('文件暂时不可用');
- return new Uint8Array(await response.arrayBuffer())
+ const isAlbum=file==='snow.bin'||file.length===68;
+ const button=$('gate').querySelector('button').firstChild;
+ const progress=(msg)=>{
+  if(isAlbum)button.nodeValue=msg+' ';
+  else if(working&&stream)statusTip(msg)
+ };
+ for(let attempt=0;attempt<3;attempt++){
+  const controller=new AbortController();
+  let timer;
+  function watch(ms){
+   clearTimeout(timer);
+   timer=setTimeout(()=>controller.abort(),ms)
+  }
+  try{
+   watch([12000,20000,35000][attempt]);
+   const response=await fetch(assetsBase+file,{
+    cache:attempt?'reload':'default',referrerPolicy:'no-referrer',signal:controller.signal
+   });
+   if(!response.ok)throw new Error('文件暂时不可用');
+   watch(25000);
+   if(!response.body?.getReader)return new Uint8Array(await response.arrayBuffer());
+   const reader=response.body.getReader(),chunks=[];
+   let size=0,last=-1;
+   for(;;){
+    const part=await reader.read();
+    if(part.done)break;
+    watch(25000);
+    chunks.push(part.value);size+=part.value.length;
+    if(isAlbum){
+     const tenth=Math.floor(size/104857.6);
+     if(tenth!==last){last=tenth;progress(tenth?'已收到 '+(tenth/10).toFixed(1)+' MB':'正在收取照片…')}
+    }
+   }
+   if(!size)throw new Error('没有收到文件');
+   const data=new Uint8Array(size);
+   let offset=0;
+   for(const chunk of chunks){data.set(chunk,offset);offset+=chunk.length}
+   if(isAlbum)progress('正在点亮星光…');
+   else if(attempt)progress('正在载入手势…');
+   return data
+  }catch(err){
+   controller.abort();
+   if(attempt===2)throw err;
+   progress(isAlbum?'正在重试 '+(attempt+1)+'/2':'正在重新载入手势…');
+   await new Promise(resolve=>setTimeout(resolve,attempt?1500:550))
+  }finally{clearTimeout(timer)}
+ }
 };
+
 function base64Bytes(bytes){
  let out='';
  for(let i=0;i<bytes.length;i+=24576)out+=btoa(String.fromCharCode(...bytes.subarray(i,i+24576)));
